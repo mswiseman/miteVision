@@ -186,11 +186,13 @@ parser.add_argument(
 parser.add_argument(
     "--model_path",
     type=str,
-    required=True
+    required=True,
+    help="Path to the trained YOLO .pt model file."
 )
 parser.add_argument(
     "--heatmap_performance",
-    action="store_true"
+    action="store_true",
+    help="If set, save missed-detection heatmap outputs. Only used with --ground_truth."
 )
 args = parser.parse_args()
 
@@ -215,15 +217,20 @@ csv_columns = [
     'Class',
     'Total_detections',
     'Confidence_threshold',
-    'Total_GT',
-    'Missed_GT',
-    'Average_IoU',
-    'Number_objects_in_image',
-    'Precision',
-    'Recall',
-    'Overall_Precision',
-    'Overall_Recall'
+    'Output_image',
 ]
+
+if ground_truth_flag:
+    csv_columns += [
+        'Total_GT',
+        'Missed_GT',
+        'Average_IoU',
+        'Number_objects_in_image',
+        'Precision',
+        'Recall',
+        'Overall_Precision',
+        'Overall_Recall'
+    ]
 
 def resize_image(image_path, max_size=2048, output_dir=None):
     """Resize the image so the larger dimension is 'max_size' pixels and save a copy."""
@@ -266,10 +273,27 @@ def resize_with_padding(image_path, max_size=2048, output_dir=None):
         return padded_image_path
 
 def get_date_subdirectory(image_path, base_dir):
-    """Extract the first subfolder under base_dir, e.g. "7-18-2023_1dpi"."""
-    relative_path = os.path.relpath(image_path, base_dir)
-    subdir_parts = relative_path.split(os.sep)
-    return subdir_parts[0] if len(subdir_parts) > 1 else "Unknown"
+    """
+    Finds a date/DPI folder like '5-11-2026_3dpi' anywhere in the full image path.
+    Works even when base_dir is set to the inner image folder.
+    """
+    pattern = r"\d{1,2}-\d{1,2}-\d{4}_\d+dpi"
+
+    # Convert to absolute paths so parent folders are included
+    image_path_abs = os.path.abspath(image_path)
+    base_dir_abs = os.path.abspath(base_dir)
+
+    # Search full image path first
+    match = re.search(pattern, image_path_abs)
+    if match:
+        return match.group(0)
+
+    # Search base_dir as fallback
+    match = re.search(pattern, base_dir_abs)
+    if match:
+        return match.group(0)
+
+    return "Unknown"
 
 def extract_dpi_label(date_subdirectory):
     """Return something like '1dpi' from '7-18-2025_1dpi'."""
@@ -608,18 +632,30 @@ with open(csv_file, 'w', newline='') as csvfile:
                             'Date_subdirectory': date_subdirectory,
                             'DPI': dpi_label,
                             'Class': cname,
-                            'Confidence_threshold': confidence_threshold,
                             'Total_detections': pred_count_cls,
-                            'Total_GT': total_gt_cls,
-                            'Missed_GT': missed_cls,
-                            'Average_IoU': f"{avg_iou_cls:.3f}",
-                            'Number_objects_in_image': number_of_gt_boxes,
-                            'Precision': f"{precision:.3f}",
-                            'Recall': f"{recall:.3f}",
-                            'Overall_Precision': f"{overall_precision:.3f}",
-                            'Overall_Recall': f"{overall_recall:.3f}"
+                            'Confidence_threshold': confidence_threshold,
+                            'Output_image': out_path,
                         }
+
+                        if ground_truth_flag:
+                            row.update({
+                                'Total_GT': total_gt_cls,
+                                'Missed_GT': missed_cls,
+                                'Average_IoU': f"{avg_iou_cls:.3f}",
+                                'Number_objects_in_image': number_of_gt_boxes,
+                                'Precision': f"{precision:.3f}",
+                                'Recall': f"{recall:.3f}",
+                                'Overall_Precision': f"{overall_precision:.3f}",
+                                'Overall_Recall': f"{overall_recall:.3f}"
+                            })
+
                         writer.writerow(row)
+
+                        # Debug statements
+                        # print("DEBUG image_path:", os.path.abspath(image_path))
+                        # print("DEBUG base_dir:", os.path.abspath(base_dir))
+                        # print("DEBUG date_subdirectory:", date_subdirectory)
+
 
 
 if args.heatmap_performance and missed_boxes_by_class:
@@ -650,12 +686,13 @@ if args.heatmap_performance and missed_boxes_by_class:
         print(f"Detected in center: {center_detected}")
         print(f"Chi-squared p-value: {p_val:.4f}")
 
-total_gt_dead_mites = len(all_gt_by_class.get("Dead_mite", []))
-print(f"Total GT dead mites: {total_gt_dead_mites}")
-print(f"Total misclassified dead mites: {misclassified_dead_mites}")
-print(f"Total missed dead mites: {missed_dead_mites}")
+if ground_truth_flag:
+    total_gt_dead_mites = len(all_gt_by_class.get("Dead_mite", []))
+    print(f"Total GT dead mites: {total_gt_dead_mites}")
+    print(f"Total misclassified dead mites: {misclassified_dead_mites}")
+    print(f"Total missed dead mites: {missed_dead_mites}")
 
-assert misclassified_dead_mites + missed_dead_mites <= total_gt_dead_mites, "Too many errors counted!"
+    assert misclassified_dead_mites + missed_dead_mites <= total_gt_dead_mites, "Too many errors counted!"
 
 print("Inference complete.")
 print("Done.")
