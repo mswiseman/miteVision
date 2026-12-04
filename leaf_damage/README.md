@@ -4,7 +4,7 @@ Binary VGG16 classification of healthy versus mite-damaged leaf image patches, w
 
 ## Model performance
 
-The existing VGG16 checkpoint **`VGG_model_ep048.tar`** (training run `VGG_May01_05-37-33_2025`) was evaluated on 193 previously reserved image patches in `val.hdf5`. The original filenames were swapped in the training notebook: `test.hdf5` was used for model selection, and `val.hdf5` was used for the subsequent evaluation. All 193 evaluation patches were scored at the default softmax argmax decision rule.
+The existing VGG16 checkpoint **`VGG_model_ep048`** (training run `[VGG_May01_05-37-33_2025](https://drive.google.com/drive/folders/1j1TDOzc_pnrFiZmaGc7LjP3S_jW6tjHo?usp=sharing)`) was evaluated on 193 previously reserved image patches in `val.hdf5`. The original filenames were swapped in the training notebook: `test.hdf5` was used for model selection, and `val.hdf5` was used for the subsequent evaluation. All 193 evaluation patches were scored at the default softmax argmax decision rule.
 
 | Metric | Result |
 | --- | ---: |
