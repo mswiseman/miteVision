@@ -1,4 +1,4 @@
-"""Download and verify published miteVision detector weights."""
+"""Download and verify published miteVision weights from Zenodo v2."""
 import argparse
 import hashlib
 import tempfile
@@ -13,13 +13,18 @@ MODELS = {
 }
 
 
+VGG = ('VGG_model_ep048.tar', '649b807597c32a60cbd5299a158bbb42')
+
+
 def digest(path, algorithm='sha256'):
     with path.open('rb') as f:
         return hashlib.file_digest(f, algorithm).hexdigest()
 
 
-def download(version, folder):
-    name, expected = MODELS[version]
+def download(version, folder=None):
+    name, expected = VGG if version == 'vgg16' else MODELS[version]
+    if folder is None:
+        folder = ROOT / ('leaf_damage/weights' if version == 'vgg16' else 'models')
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / name
     if dest.exists():
@@ -28,7 +33,8 @@ def download(version, folder):
     else:
         with tempfile.TemporaryDirectory(dir=folder) as tmp:
             part = Path(tmp) / name
-            with urlopen(f'https://zenodo.org/records/16945337/files/{name}?download=1', timeout=90) as response, part.open('wb') as out:
+            print(f"Downloading {name} from Zenodo…", flush=True)
+            with urlopen(f'https://zenodo.org/records/24942094/files/{name}?download=1', timeout=90) as response, part.open('wb') as out:
                 while chunk := response.read(1024 * 1024):
                     out.write(chunk)
             if digest(part, 'md5') != expected:
@@ -37,12 +43,17 @@ def download(version, folder):
     print(f'{dest} SHA-256 {digest(dest)}')
 
 
-if __name__ == '__main__':
+def main(argv=None):
+    choices = (*MODELS, 'vgg16')
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument('--model', choices=MODELS)
-    group.add_argument('--all', action='store_true', help='All three YOLO detectors')
-    parser.add_argument('--output', type=Path, default=ROOT / 'models')
-    args = parser.parse_args()
-    for version in MODELS if args.all else [args.model]:
+    group.add_argument('--model', choices=choices)
+    group.add_argument('--all', action='store_true', help='All four models (1.8 GB)')
+    parser.add_argument('--output', type=Path, help='Place all selected files in this directory')
+    args = parser.parse_args(argv)
+    for version in choices if args.all else [args.model]:
         download(version, args.output)
+
+
+if __name__ == '__main__':
+    main()

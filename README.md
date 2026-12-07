@@ -45,12 +45,20 @@ For later sessions, activate the environment and work from the repository root. 
 
 | Selection | Classes | Source |
 |---|---|---|
-| v210 (default) | Adult female, immature, viable egg | [Zenodo](https://zenodo.org/records/16945337) |
-| v211 | v210 classes plus adult male | [Zenodo](https://zenodo.org/records/16945337) |
-| v209 | v211 classes plus dead mite | [Zenodo](https://zenodo.org/records/16945337) |
-| VGG16 | Healthy or damaged patch | [Drive checkpoint and data](https://drive.google.com/drive/folders/1j1TDOzc_pnrFiZmaGc7LjP3S_jW6tjHo?usp=sharing) |
+| v210 (default) | Adult female, immature, viable egg | [Zenodo](https://zenodo.org/records/24942094) |
+| v211 | v210 classes plus adult male | [Zenodo](https://zenodo.org/records/24942094) |
+| v209 | v211 classes plus dead mite | [Zenodo](https://zenodo.org/records/24942094) |
+| VGG16 | Healthy or damaged patch | [Zenodo](https://zenodo.org/records/24942094) |
 
-Use `python download_models.py --all` for all three detectors. The downloader checks the published MD5 and prints SHA-256. Download VGG_model_ep048 manually and save the checkpoint as `leaf_damage/weights/VGG_model_ep048.tar` or specify `--checkpoint PATH`. Load only trusted weights.
+Run one of these commands from the repository root. For combined analysis with the default detector, install v210 and VGG16.
+
+```bash
+python download_models.py --model vgg16  # Leaf damage only (1.6 GB)
+python download_models.py --model v210   # Default detector (51 MB)
+python download_models.py --all          # All four models (1.8 GB)
+```
+
+The downloader checks Zenodo’s MD5 before installing each file, reuses matching files and prints SHA-256. Detectors go in `models/` and VGG16 goes in `leaf_damage/weights/VGG_model_ep048.tar`. Leave the checkpoint intact. If you use `--output DIR`, pass the resulting file paths to `mitevision.py` with `--weights` for detection and `--checkpoint` for damage. See [model filenames](models/README.md).
 
 ## Batch analysis
 
@@ -91,7 +99,7 @@ python -m unittest discover -s tests
 python tests/smoke.py
 ```
 
-Use [CITATION.cff](CITATION.cff) for software attribution and record your Git commit. Cite the [detector weights](https://doi.org/10.5281/zenodo.16945337) and [extended test sets](https://doi.org/10.5281/zenodo.16945379) when applicable. See the [changelog](CHANGELOG.md) for changes.
+Use [CITATION.cff](CITATION.cff) for software attribution and record your Git commit. Cite the [model weights, version 2](https://doi.org/10.5281/zenodo.24942094) and [extended test sets](https://doi.org/10.5281/zenodo.16945379) when applicable. See the [changelog](CHANGELOG.md) for changes.
 
 ## Study background and detector performance
 
@@ -118,7 +126,7 @@ Additional training data and model information are available on [Roboflow](https
 Datasheets and R code used to create figures in our paper can be found in [`/datasheets`](datasheets) and [`/R_visualizations`](R_visualizations)
 
 ## Model Weights and Test Sets
-To enable easier reproduction of our results, the referenced test sets and models in Wiseman et al. 2025 are also hosted separately [here](https://doi.org/10.5281/zenodo.16945379) and [here](https://doi.org/10.5281/zenodo.16945337), respectively.
+To enable easier reproduction of our results, the referenced test sets and models in Wiseman et al. 2025 are also hosted separately [here](https://doi.org/10.5281/zenodo.16945379) and [here](https://doi.org/10.5281/zenodo.24942094), respectively.
 
 ## Custom Inference Evaluation
 YOLOv11 comes with a built in validation function, but we wanted to extract more performance information about our models; thus, we mainly ran `jobs.sh` that called our custom inference testing script ([`/inference/inference_testing.py`](/inference/inference_testing.py)).

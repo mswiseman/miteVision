@@ -30,3 +30,16 @@ class BatchTests(unittest.TestCase):
                     dm.download('demo', dest)
                     dm.download('demo', dest)
                     get.assert_called_once()
+
+    def test_all_uses_inference_paths(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(dm, 'ROOT', Path(tmp)):
+            with patch.object(dm, 'urlopen', side_effect=lambda *a, **kw: io.BytesIO(b'abc')) as get, \
+                 patch.object(dm, 'digest', side_effect=lambda path, *a: dict([*dm.MODELS.values(), dm.VGG])[path.name]):
+                dm.main(['--all'])
+                self.assertEqual(get.call_count, 4)
+                for name, _ in [*dm.MODELS.values(), dm.VGG]:
+                    folder = 'leaf_damage/weights' if name == dm.VGG[0] else 'models'
+                    self.assertTrue((Path(tmp)/folder/name).is_file())
+                    get.assert_any_call(f'https://zenodo.org/records/24942094/files/{name}?download=1', timeout=90)
+                dm.main(['--model', 'vgg16', '--output', tmp])
+                self.assertTrue((Path(tmp)/dm.VGG[0]).is_file())

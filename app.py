@@ -21,6 +21,7 @@ if mode != 'damage':
     cmd += ['--model',model,'--confidence',str(st.slider('Detection confidence',0.,1.,.5))]
 if mode != 'detect':
     st.info('Positive patch percentage is not the percentage of leaf area damaged. Unmasked runs include background.')
+    st.caption('Install VGG16 with `python download_models.py --model vgg16` (1.6 GB).')
     checkpoint = st.text_input('VGG16 checkpoint', str(WEIGHTS))
     masks = st.text_input('Optional mask folder (image.jpg.png)')
     cmd += ['--checkpoint',checkpoint,'--threshold',str(st.slider('Positive patch threshold',0.,1.,.5))]

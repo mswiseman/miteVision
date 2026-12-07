@@ -113,9 +113,10 @@ def main():
         files['detector'] = a.weights
     if a.mode != 'detect':
         files['classifier'] = a.checkpoint
-    for path in files.values():
+    for task, path in files.items():
         if not path.is_file():
-            parser.error(f'Missing checkpoint: {path}. See README for downloads.')
+            key = 'vgg16' if task == 'classifier' else a.model
+            parser.error(f'Missing checkpoint: {path}. Check your path or install default weights with python download_models.py --model {key}')
     if a.output.exists() and any(a.output.iterdir()):
         parser.error('Choose a new or empty output directory')
     a.output.mkdir(parents=True, exist_ok=True)

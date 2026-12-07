@@ -2,9 +2,13 @@
 
 Binary VGG16 classification of healthy versus mite-damaged leaf image patches, with patch-level evaluation, gradient-based attribution, and sliding-window mapping of whole leaf disks. Adapted from the legacy binary classification implementation in [mildewVision](https://github.com/mswiseman/mildewVision/tree/main/code/classification) and the May 1, 2025 mite damage training experiment.
 
+## Download the classifier
+
+From the repository root, run `python download_models.py --model vgg16`. This installs the [Zenodo v2 checkpoint](https://doi.org/10.5281/zenodo.24942094) in `leaf_damage/weights/VGG_model_ep048.tar` (1.6 GB). Do not extract it. For batch inference, run `python mitevision.py damage --input images --output results/damage` from the root. For the standalone scripts below, run `cd leaf_damage` first.
+
 ## Model performance
 
-The existing VGG16 checkpoint **`VGG_model_ep048`** (training run [VGG_May01_05-37-33_2025](https://drive.google.com/drive/folders/1j1TDOzc_pnrFiZmaGc7LjP3S_jW6tjHo?usp=sharing)) was evaluated on 193 previously reserved image patches in `val.hdf5`. The original filenames were swapped in the training notebook: `test.hdf5` was used for model selection, and `val.hdf5` was used for the subsequent evaluation. All 193 evaluation patches were scored at the default softmax argmax decision rule. Train/test/val sets and model [here](https://drive.google.com/drive/folders/1j1TDOzc_pnrFiZmaGc7LjP3S_jW6tjHo?usp=sharing). 
+The existing VGG16 checkpoint **`VGG_model_ep048`** (training run [VGG_May01_05-37-33_2025](https://drive.google.com/drive/folders/1j1TDOzc_pnrFiZmaGc7LjP3S_jW6tjHo?usp=sharing)) was evaluated on 193 previously reserved image patches in `val.hdf5`. The original filenames were swapped in the training notebook: `test.hdf5` was used for model selection, and `val.hdf5` was used for the subsequent evaluation. All 193 evaluation patches were scored at the default softmax argmax decision rule. Download the [training and evaluation datasets](https://drive.google.com/drive/folders/1j1TDOzc_pnrFiZmaGc7LjP3S_jW6tjHo?usp=sharing).
 
 | Metric | Result |
 | --- | ---: |
@@ -85,7 +89,7 @@ requirements.txt
 figures/                # Recorded example PNGs and metrics JSON
 ```
 
-The analysis scripts share model loading from `train.py` and `evaluate.py`; no external Blackbird or mildewVision checkout is needed. Weights, original HDF5 data and the full-resolution example JPEG are not included. Obtain these separately and place them locally, for example:
+The analysis scripts share model loading from `train.py` and `evaluate.py`; no external Blackbird or mildewVision checkout is needed. Weights, original HDF5 data and the full-resolution example JPEG are not included. The downloader installs the weights. Supply your own image or the datasets separately, for example:
 
 ```text
 data/

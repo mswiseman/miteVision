@@ -1,1 +1,1 @@
-This folder contains example images and labels. Download the [extended test sets](https://doi.org/10.5281/zenodo.16945379), [detector weights](https://doi.org/10.5281/zenodo.16945337) or [Roboflow dataset](https://universe.roboflow.com/gent-lab/tssm-detection-v2).
+This folder contains example images and labels. Download the [extended test sets](https://doi.org/10.5281/zenodo.16945379), [detector weights](https://doi.org/10.5281/zenodo.24942094) or [Roboflow dataset](https://universe.roboflow.com/gent-lab/tssm-detection-v2).
