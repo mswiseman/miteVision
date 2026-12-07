@@ -9,6 +9,8 @@ from ultralytics import YOLO
 import numpy as np
 from collections import defaultdict
 import pickle
+from counts_report import (iter_input_images, model_class_names, relative_image_path,
+                           validate_directories, wide_columns, wide_row)
 from scipy.stats import chi2_contingency
 
 # ----- Helper function to compute IoU -----
@@ -181,7 +183,7 @@ parser.add_argument(
     "--csv_file_name",
     type=str,
     default="results.csv",
-    help="Name of the CSV file to write inside output_dir."
+    help="Name of the long CSV; a companion <stem>_wide.csv is also written."
 )
 parser.add_argument(
     "--model_path",
@@ -198,6 +200,10 @@ args = parser.parse_args()
 
 # Arg parse arguments
 output_dir = args.output_dir
+try:
+    validate_directories(args.base_dir, output_dir)
+except ValueError as exc:
+    parser.error(str(exc))
 os.makedirs(output_dir, exist_ok=True)
 
 model_versions        = args.model_versions
@@ -206,6 +212,7 @@ confidence_threshold  = args.confidence_threshold
 gt_label_dir          = args.gt_label_dir
 base_dir              = args.base_dir
 csv_file              = os.path.join(output_dir, args.csv_file_name)
+wide_csv_file         = os.path.splitext(csv_file)[0] + '_wide.csv'
 model_path            = args.model_path
 
 
@@ -231,6 +238,8 @@ if ground_truth_flag:
         'Overall_Precision',
         'Overall_Recall'
     ]
+# Keep the historical columns in order; append a unique input identifier.
+csv_columns.append('Image_relative_path')
 
 def resize_image(image_path, max_size=2048, output_dir=None):
     """Resize the image so the larger dimension is 'max_size' pixels and save a copy."""
@@ -340,13 +349,20 @@ def draw_missed_detections(missed_boxes_by_class, image_shape, output_path):
 
 
 # ——— Open CSV and write header ———
-with open(csv_file, 'w', newline='') as csvfile:
+# One weight file is supplied per invocation. Read class names from the checkpoint,
+# rather than assuming a specific three-, four-, or five-class configuration.
+model = get_local_model(model_path)
+class_names = model_class_names(model.names)
+failed_images = 0
+processed_images = 0
+with open(csv_file, 'w', newline='', encoding='utf-8') as csvfile, \
+     open(wide_csv_file, 'w', newline='', encoding='utf-8') as widefile:
     writer = csv.DictWriter(csvfile, fieldnames=csv_columns)
+    wide_writer = csv.DictWriter(widefile, fieldnames=wide_columns(class_names))
     writer.writeheader()
+    wide_writer.writeheader()
 
     for model_version in model_versions:
-        model_path = model_path
-        model = get_local_model(model_path)
         missed_boxes_by_class = defaultdict(list)
         edge_missed = 0
         edge_detected = 0
@@ -362,304 +378,314 @@ with open(csv_file, 'w', newline='') as csvfile:
         all_predictions_by_class = defaultdict(list)
         all_gt_by_class = defaultdict(list)
 
-        for root, dirs, files in os.walk(base_dir):
-            for image_file in files:
-                # Only process .jpg/.jpeg/.png (skip hidden files)
-                if image_file.lower().endswith((".jpg", ".jpeg", ".png")) and not image_file.startswith("."):
-                    image_path = os.path.join(root, image_file)
+        for image_path in iter_input_images(base_dir, output_dir):
+            image_file = os.path.basename(image_path)
+            date_subdirectory = get_date_subdirectory(image_path, base_dir)
+            dpi_label = extract_dpi_label(date_subdirectory)
+            # Mirror the input subdirectory structure so repeated basenames do not collide.
+            relative_parent = os.path.dirname(os.path.relpath(image_path, base_dir))
+            image_output_dir = os.path.join(output_dir, relative_parent)
+            metadata = dict(model_version=model_version, image_path=image_path,
+                            base_dir=base_dir, date_subdirectory=date_subdirectory,
+                            dpi_label=dpi_label, confidence_threshold=confidence_threshold)
+            long_rows = []
+            processed_images += 1
+            try:
+                # 1) Resize & load
+                os.makedirs(image_output_dir, exist_ok=True)
+                resized_image_path = resize_with_padding(image_path, output_dir=image_output_dir)
+                image = cv2.imread(resized_image_path)
+                if image is None:
+                    raise OSError(f"Cannot read padded image: {resized_image_path}")
 
-                    # 1) Resize & load
-                    resized_image_path = resize_with_padding(image_path, output_dir=output_dir)
-                    image = cv2.imread(resized_image_path)
-                    if image is None:
-                        print(f"Error reading {resized_image_path}, skipping.")
-                        continue
+                print(f"  Inference on {resized_image_path} (conf ≥ {confidence_threshold})…")
+                inference_result = model.predict(image, conf=confidence_threshold)[0]
 
-                    date_subdirectory = get_date_subdirectory(image_path, base_dir)
-                    print(f"  Inference on {resized_image_path} (conf ≥ {confidence_threshold})…")
-                    inference_result = model.predict(image, conf=confidence_threshold)[0]
+                # 2) Extract predictions → list of { "box":[x1,y1,x2,y2], "confidence":float, "class_id":int, "class_name":str }
+                boxes   = inference_result.boxes.xyxy.cpu().numpy()   # (N,4)
+                confs   = inference_result.boxes.conf.cpu().numpy()   # (N,)
+                cls_ids = inference_result.boxes.cls.cpu().numpy()    # (N,)
 
-                    # 2) Extract predictions → list of { "box":[x1,y1,x2,y2], "confidence":float, "class_id":int, "class_name":str }
-                    boxes   = inference_result.boxes.xyxy.cpu().numpy()   # (N,4)
-                    confs   = inference_result.boxes.conf.cpu().numpy()   # (N,)
-                    cls_ids = inference_result.boxes.cls.cpu().numpy()    # (N,)
+                predictions = []
+                for i in range(len(boxes)):
+                    x1, y1, x2, y2 = boxes[i]
+                    conf = float(confs[i])
+                    class_id = int(cls_ids[i])
+                    class_name = model.names[class_id] if hasattr(model, "names") else str(class_id)
 
-                    predictions = []
-                    for i in range(len(boxes)):
-                        x1, y1, x2, y2 = boxes[i]
-                        conf = float(confs[i])
-                        class_id = int(cls_ids[i])
-                        class_name = model.names[class_id] if hasattr(model, "names") else str(class_id)
+                    predictions.append({
+                        "box": [x1, y1, x2, y2],
+                        "confidence": conf,
+                        "class_id": class_id,
+                        "class_name": class_name
+                    })
 
-                        predictions.append({
-                            "box": [x1, y1, x2, y2],
-                            "confidence": conf,
-                            "class_id": class_id,
-                            "class_name": class_name
+                # 3) Convert to Supervision detections (for optional drawing)
+                roboflow_result = {
+                    "image": {"width": image.shape[1], "height": image.shape[0]},
+                    "predictions": [
+                        {
+                            "x": (b[0] + b[2]) / 2.0,
+                            "y": (b[1] + b[3]) / 2.0,
+                            "width": b[2] - b[0],
+                            "height": b[3] - b[1],
+                            "confidence": pred["confidence"],
+                            "class_id": pred["class_id"],
+                            "class": pred["class_name"],
+                            "class_name": pred["class_name"]
+                        }
+                        for b, pred in zip(boxes, predictions)
+                    ]
+                }
+                detections = (sv.Detections.from_inference(roboflow_result)
+                              if predictions else sv.Detections.empty())
+
+                # 4) Load GT boxes (with class_ids) and compute total number of GT in this image
+                if ground_truth_flag:
+                    gt_entries = load_gt_boxes(image_path, base_dir, gt_label_dir, image.shape)
+                else:
+                    gt_entries = []
+                number_of_gt_boxes = len(gt_entries)
+
+                # 5) Organize GT by class_name
+                gt_by_class = defaultdict(list)
+                for gt in gt_entries:
+                    cid = gt["class_id"]
+                    cname = model.names[cid] if hasattr(model, "names") else str(cid)
+                    gt_by_class[cname].append(gt["box"])
+
+                # 6) Annotate the image (predictions in blue, GT in green)
+                annotated_frame = image.copy()
+
+                # 6a) draw predicted boxes in blue
+                pred_boxes = detections.xyxy.astype(int)
+                for i, box in enumerate(pred_boxes):
+                    x1, y1, x2, y2 = box
+                    if hasattr(detections, "class_id") and len(detections.class_id) > i:
+                        cid = int(detections.class_id[i])
+                        lbl = model.names[cid]
+                    else:
+                        lbl = "Unknown"
+                    conf = detections.confidence[i] if hasattr(detections, "confidence") else None
+                    txt = f"{lbl} {conf:.2f}" if conf is not None else lbl
+
+                    cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), (255, 0, 0), 2)
+                    (tw, th), baseline = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)
+                    tx, ty = x1, y2 + th + 4
+                    cv2.putText(
+                        annotated_frame,
+                        txt,
+                        (tx, ty),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.5,
+                        (255, 0, 0),
+                        2
+                    )
+
+                # 6b) draw GT boxes in green
+                if ground_truth_flag:
+                    for cname, box_list in gt_by_class.items():
+                        for gt_box in box_list:
+                            x1_gt, y1_gt, x2_gt, y2_gt = map(int, gt_box)
+                            cv2.rectangle(
+                                annotated_frame,
+                                (x1_gt, y1_gt),
+                                (x2_gt, y2_gt),
+                                (0, 255, 0),
+                                2
+                            )
+                            cv2.putText(
+                                annotated_frame,
+                                "GT",
+                                (x1_gt, y1_gt - 4),
+                                cv2.FONT_HERSHEY_SIMPLEX,
+                                0.5,
+                                (0, 255, 0),
+                                2
+                            )
+
+                # 7) Save the combined image (predictions + GT)
+                base_name_no_ext, ext = os.path.splitext(image_file)
+                if dpi_label:
+                    out_fn = f"output_v{model_version}_{base_name_no_ext}_{dpi_label}_full{ext}"
+                else:
+                    out_fn = f"output_v{model_version}_{base_name_no_ext}_full{ext}"
+                out_path = os.path.join(image_output_dir, out_fn)
+                if not cv2.imwrite(out_path, annotated_frame):
+                    raise OSError(f"Cannot write annotated image: {out_path}")
+                print(f"    Saved annotated image to {out_path}")
+
+                # 8) Compute IoU‐based matching per class to get matched_gt_class & missed_gt
+                #    Build a structure of predicted boxes by class_name
+                preds_by_class = defaultdict(list)
+                for pred in predictions:
+                    cname = pred["class_name"]
+                    preds_by_class[cname].append(pred["box"])
+
+                # Add predictions to global per-class collection
+                for pred in predictions:
+                    all_predictions_by_class[pred["class_name"]].append(pred)
+
+                # Add GTs to global per-class collection
+                for gt in gt_entries:
+                    cname = model.names[gt["class_id"]] if hasattr(model, "names") else str(gt["class_id"])
+                    all_gt_by_class[cname].append(gt)
+
+                #    For each class present in GT, count how many GT boxes match a prediction
+                matched_gt_by_class = {}
+                missed_gt_by_class = {}
+                avg_iou_by_class = {}
+                for cname, gt_list in gt_by_class.items():
+                    matched_count = 0
+                    iou_sum_for_class = 0.0
+                    for gt_box in gt_list:
+                        is_edge = is_near_edge(gt_box, (image.shape[0], image.shape[1]))
+                        best_iou = 0.0
+                        for pred_box in preds_by_class.get(cname, []):
+                            iou = compute_iou(gt_box, pred_box)
+                            if iou > best_iou:
+                                best_iou = iou
+                        iou_sum_for_class += best_iou
+                        if best_iou >= 0.5:
+                            matched_count += 1
+                            if args.heatmap_performance:
+                                if is_edge:
+                                    edge_detected += 1
+                                else:
+                                    center_detected += 1
+                        else:
+                            if args.heatmap_performance:
+                                if is_edge:
+                                    edge_missed += 1
+                                else:
+                                    center_missed += 1
+                                missed_boxes_by_class[cname].append(gt_box)
+
+                    total_gt_cls = len(gt_list)
+                    matched_gt_by_class[cname] = matched_count
+                    missed_gt_by_class[cname] = total_gt_cls - matched_count
+                    avg_iou_by_class[cname] = (iou_sum_for_class / total_gt_cls) if total_gt_cls > 0 else 0.0
+
+
+                # 9) Count per‐class detection totals
+                detection_counts = defaultdict(int)
+                for pred in predictions:
+                    detection_counts[pred["class_name"]] += 1
+
+                total_matched = sum(matched_gt_by_class.values())
+                total_predicted = sum(detection_counts.values())
+                total_gt_all = number_of_gt_boxes  # sum(len(gt_list) for gt_list in gt_by_class.values())
+
+                if total_predicted > 0:
+                    overall_precision = total_matched / total_predicted
+                else:
+                    overall_precision = 0.0
+
+                if total_gt_all > 0:
+                    overall_recall = total_matched / total_gt_all
+                else:
+                    overall_recall = 0.0
+
+                # === Per-image Misclassification analysis for Dead_mite ===
+                #avg_iou_by_class[cname] = (iou_sum_for_class / total_gt_cls) if total_gt_cls > 0 else 0.0
+
+                if "Dead_mite" in gt_by_class:
+                    gt_boxes_dm = gt_by_class["Dead_mite"]
+                    pred_boxes_all = [
+                        (cname, idx, box)
+                        for cname, box_list in preds_by_class.items()
+                        for idx, box in enumerate(box_list)
+                    ]
+                    used_preds = set()
+                    for gt_box in gt_boxes_dm:
+                        best_iou = 0.0
+                        matched_class = None
+                        matched_pred_key = None
+
+                        for cname, idx, pred_box in pred_boxes_all:
+                            pred_key = (cname, idx)
+                            if pred_key in used_preds:
+                                continue
+                            iou = compute_iou(gt_box, pred_box)
+                            if iou > best_iou:
+                                best_iou = iou
+                                matched_class = cname
+                                matched_pred_key = pred_key
+
+                        if best_iou >= 0.5:
+                            if matched_class == "Dead_mite":
+                                used_preds.add(matched_pred_key)  # correct match
+                            else:
+                                misclassified_dead_mites += 1
+                                used_preds.add(matched_pred_key)
+                        else:
+                            missed_dead_mites += 1
+
+
+
+                # 10) Write one CSV row per class that appears either in predictions or in GT
+                all_classes = set(detection_counts.keys()) | set(gt_by_class.keys())
+                for cname in sorted(all_classes):
+                    pred_count_cls = detection_counts.get(cname, 0)
+                    total_gt_cls   = len(gt_by_class.get(cname, []))
+                    matched_cls    = matched_gt_by_class.get(cname, 0)
+                    missed_cls     = missed_gt_by_class.get(cname, 0)
+                    avg_iou_cls    = avg_iou_by_class.get(cname, 0.0)
+
+                    # Precision = TP / (TP + FP) = matched / pred_count_cls
+                    if pred_count_cls > 0:
+                        precision = matched_cls / pred_count_cls
+                    else:
+                        precision = 0.0
+
+                    # Recall = TP / (TP + FN) = matched / total_gt_cls
+                    if total_gt_cls > 0:
+                        recall = matched_cls / total_gt_cls
+                    else:
+                        recall = 0.0
+
+                    row = {
+                        'Model_version': model_version,
+                        'Image_name': image_file,
+                        'Date_subdirectory': date_subdirectory,
+                        'DPI': dpi_label,
+                        'Class': cname,
+                        'Total_detections': pred_count_cls,
+                        'Confidence_threshold': confidence_threshold,
+                        'Output_image': out_path,
+                        'Image_relative_path': relative_image_path(image_path, base_dir),
+                    }
+
+                    if ground_truth_flag:
+                        row.update({
+                            'Total_GT': total_gt_cls,
+                            'Missed_GT': missed_cls,
+                            'Average_IoU': f"{avg_iou_cls:.3f}",
+                            'Number_objects_in_image': number_of_gt_boxes,
+                            'Precision': f"{precision:.3f}",
+                            'Recall': f"{recall:.3f}",
+                            'Overall_Precision': f"{overall_precision:.3f}",
+                            'Overall_Recall': f"{overall_recall:.3f}"
                         })
 
-                    # 3) Convert to Supervision detections (for optional drawing)
-                    roboflow_result = {
-                        "image": {"width": image.shape[1], "height": image.shape[0]},
-                        "predictions": [
-                            {
-                                "x": (b[0] + b[2]) / 2.0,
-                                "y": (b[1] + b[3]) / 2.0,
-                                "width": b[2] - b[0],
-                                "height": b[3] - b[1],
-                                "confidence": pred["confidence"],
-                                "class_id": pred["class_id"],
-                                "class": pred["class_name"],
-                                "class_name": pred["class_name"]
-                            }
-                            for b, pred in zip(boxes, predictions)
-                        ]
-                    }
-                    detections = sv.Detections.from_inference(roboflow_result)
+                    long_rows.append(row)
+                wide_record = wide_row(class_names, **metadata, counts=detection_counts,
+                                       output_image=out_path)
+            except Exception as exc:
+                # An unreadable image, prediction error, or output error is not a zero count.
+                failed_images += 1
+                message = f"{type(exc).__name__}: {exc}"
+                print(f"Error processing {image_path}: {message}")
+                wide_writer.writerow(wide_row(class_names, **metadata, error=message))
+                continue
 
-                    # 4) Load GT boxes (with class_ids) and compute total number of GT in this image
-                    if ground_truth_flag:
-                        gt_entries = load_gt_boxes(image_path, base_dir, gt_label_dir, image.shape)
-                    else:
-                        gt_entries = []
-                    number_of_gt_boxes = len(gt_entries)
-
-                    # 5) Organize GT by class_name
-                    gt_by_class = defaultdict(list)
-                    for gt in gt_entries:
-                        cid = gt["class_id"]
-                        cname = model.names[cid] if hasattr(model, "names") else str(cid)
-                        gt_by_class[cname].append(gt["box"])
-
-                    # 6) Annotate the image (predictions in blue, GT in green)
-                    annotated_frame = image.copy()
-
-                    # 6a) draw predicted boxes in blue
-                    pred_boxes = detections.xyxy.astype(int)
-                    for i, box in enumerate(pred_boxes):
-                        x1, y1, x2, y2 = box
-                        if hasattr(detections, "class_id") and len(detections.class_id) > i:
-                            cid = int(detections.class_id[i])
-                            lbl = model.names[cid]
-                        else:
-                            lbl = "Unknown"
-                        conf = detections.confidence[i] if hasattr(detections, "confidence") else None
-                        txt = f"{lbl} {conf:.2f}" if conf is not None else lbl
-
-                        cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), (255, 0, 0), 2)
-                        (tw, th), baseline = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)
-                        tx, ty = x1, y2 + th + 4
-                        cv2.putText(
-                            annotated_frame,
-                            txt,
-                            (tx, ty),
-                            cv2.FONT_HERSHEY_SIMPLEX,
-                            0.5,
-                            (255, 0, 0),
-                            2
-                        )
-
-                    # 6b) draw GT boxes in green
-                    if ground_truth_flag:
-                        for cname, box_list in gt_by_class.items():
-                            for gt_box in box_list:
-                                x1_gt, y1_gt, x2_gt, y2_gt = map(int, gt_box)
-                                cv2.rectangle(
-                                    annotated_frame,
-                                    (x1_gt, y1_gt),
-                                    (x2_gt, y2_gt),
-                                    (0, 255, 0),
-                                    2
-                                )
-                                cv2.putText(
-                                    annotated_frame,
-                                    "GT",
-                                    (x1_gt, y1_gt - 4),
-                                    cv2.FONT_HERSHEY_SIMPLEX,
-                                    0.5,
-                                    (0, 255, 0),
-                                    2
-                                )
-
-                    # 7) Save the combined image (predictions + GT)
-                    dpi_label = extract_dpi_label(date_subdirectory)
-                    base_name_no_ext, ext = os.path.splitext(image_file)
-                    if dpi_label:
-                        out_fn = f"output_v{model_version}_{base_name_no_ext}_{dpi_label}_full{ext}"
-                    else:
-                        out_fn = f"output_v{model_version}_{base_name_no_ext}_full{ext}"
-                    out_path = os.path.join(output_dir, out_fn)
-                    cv2.imwrite(out_path, annotated_frame)
-                    print(f"    Saved annotated image to {out_path}")
-
-                    # 8) Compute IoU‐based matching per class to get matched_gt_class & missed_gt
-                    #    Build a structure of predicted boxes by class_name
-                    preds_by_class = defaultdict(list)
-                    for pred in predictions:
-                        cname = pred["class_name"]
-                        preds_by_class[cname].append(pred["box"])
-
-                    # Add predictions to global per-class collection
-                    for pred in predictions:
-                        all_predictions_by_class[pred["class_name"]].append(pred)
-
-                    # Add GTs to global per-class collection
-                    for gt in gt_entries:
-                        cname = model.names[gt["class_id"]] if hasattr(model, "names") else str(gt["class_id"])
-                        all_gt_by_class[cname].append(gt)
-
-                    #    For each class present in GT, count how many GT boxes match a prediction
-                    matched_gt_by_class = {}
-                    missed_gt_by_class = {}
-                    avg_iou_by_class = {}
-                    for cname, gt_list in gt_by_class.items():
-                        matched_count = 0
-                        iou_sum_for_class = 0.0
-                        for gt_box in gt_list:
-                            is_edge = is_near_edge(gt_box, (image.shape[0], image.shape[1]))
-                            best_iou = 0.0
-                            for pred_box in preds_by_class.get(cname, []):
-                                iou = compute_iou(gt_box, pred_box)
-                                if iou > best_iou:
-                                    best_iou = iou
-                            iou_sum_for_class += best_iou
-                            if best_iou >= 0.5:
-                                matched_count += 1
-                                if args.heatmap_performance:
-                                    if is_edge:
-                                        edge_detected += 1
-                                    else:
-                                        center_detected += 1
-                            else:
-                                if args.heatmap_performance:
-                                    if is_edge:
-                                        edge_missed += 1
-                                    else:
-                                        center_missed += 1
-                                    missed_boxes_by_class[cname].append(gt_box)
-
-                        total_gt_cls = len(gt_list)
-                        matched_gt_by_class[cname] = matched_count
-                        missed_gt_by_class[cname] = total_gt_cls - matched_count
-                        avg_iou_by_class[cname] = (iou_sum_for_class / total_gt_cls) if total_gt_cls > 0 else 0.0
-
-
-                    # 9) Count per‐class detection totals
-                    detection_counts = defaultdict(int)
-                    for i in range(len(pred_boxes)):
-                        if hasattr(detections, "class_id") and len(detections.class_id) > i:
-                            class_id = int(detections.class_id[i])
-                            class_name = model.names[class_id]
-                        else:
-                            class_name = "Unknown"
-                        detection_counts[class_name] += 1
-
-                    total_matched = sum(matched_gt_by_class.values())
-                    total_predicted = sum(detection_counts.values())
-                    total_gt_all = number_of_gt_boxes  # sum(len(gt_list) for gt_list in gt_by_class.values())
-
-                    if total_predicted > 0:
-                        overall_precision = total_matched / total_predicted
-                    else:
-                        overall_precision = 0.0
-
-                    if total_gt_all > 0:
-                        overall_recall = total_matched / total_gt_all
-                    else:
-                        overall_recall = 0.0
-
-                    # === Per-image Misclassification analysis for Dead_mite ===
-                    #avg_iou_by_class[cname] = (iou_sum_for_class / total_gt_cls) if total_gt_cls > 0 else 0.0
-
-                    if "Dead_mite" in gt_by_class:
-                        gt_boxes_dm = gt_by_class["Dead_mite"]
-                        pred_boxes_all = [
-                            (cname, idx, box)
-                            for cname, box_list in preds_by_class.items()
-                            for idx, box in enumerate(box_list)
-                        ]
-                        used_preds = set()
-                        for gt_box in gt_boxes_dm:
-                            best_iou = 0.0
-                            matched_class = None
-                            matched_pred_key = None
-
-                            for cname, idx, pred_box in pred_boxes_all:
-                                pred_key = (cname, idx)
-                                if pred_key in used_preds:
-                                    continue
-                                iou = compute_iou(gt_box, pred_box)
-                                if iou > best_iou:
-                                    best_iou = iou
-                                    matched_class = cname
-                                    matched_pred_key = pred_key
-
-                            if best_iou >= 0.5:
-                                if matched_class == "Dead_mite":
-                                    used_preds.add(matched_pred_key)  # correct match
-                                else:
-                                    misclassified_dead_mites += 1
-                                    used_preds.add(matched_pred_key)
-                            else:
-                                missed_dead_mites += 1
-
-
-
-                    # 10) Write one CSV row per class that appears either in predictions or in GT
-                    all_classes = set(detection_counts.keys()) | set(gt_by_class.keys())
-                    for cname in all_classes:
-                        pred_count_cls = detection_counts.get(cname, 0)
-                        total_gt_cls   = len(gt_by_class.get(cname, []))
-                        matched_cls    = matched_gt_by_class.get(cname, 0)
-                        missed_cls     = missed_gt_by_class.get(cname, 0)
-                        avg_iou_cls    = avg_iou_by_class.get(cname, 0.0)
-
-                        # Precision = TP / (TP + FP) = matched / pred_count_cls
-                        if pred_count_cls > 0:
-                            precision = matched_cls / pred_count_cls
-                        else:
-                            precision = 0.0
-
-                        # Recall = TP / (TP + FN) = matched / total_gt_cls
-                        if total_gt_cls > 0:
-                            recall = matched_cls / total_gt_cls
-                        else:
-                            recall = 0.0
-
-                        row = {
-                            'Model_version': model_version,
-                            'Image_name': image_file,
-                            'Date_subdirectory': date_subdirectory,
-                            'DPI': dpi_label,
-                            'Class': cname,
-                            'Total_detections': pred_count_cls,
-                            'Confidence_threshold': confidence_threshold,
-                            'Output_image': out_path,
-                        }
-
-                        if ground_truth_flag:
-                            row.update({
-                                'Total_GT': total_gt_cls,
-                                'Missed_GT': missed_cls,
-                                'Average_IoU': f"{avg_iou_cls:.3f}",
-                                'Number_objects_in_image': number_of_gt_boxes,
-                                'Precision': f"{precision:.3f}",
-                                'Recall': f"{recall:.3f}",
-                                'Overall_Precision': f"{overall_precision:.3f}",
-                                'Overall_Recall': f"{overall_recall:.3f}"
-                            })
-
-                        writer.writerow(row)
-
-                        # Debug statements
-                        # print("DEBUG image_path:", os.path.abspath(image_path))
-                        # print("DEBUG base_dir:", os.path.abspath(base_dir))
-                        # print("DEBUG date_subdirectory:", date_subdirectory)
-
+            # Report I/O failures are run-level errors, not image-level errors.
+            writer.writerows(long_rows)
+            wide_writer.writerow(wide_record)
 
 
 if args.heatmap_performance and missed_boxes_by_class:
-    shape = (image.shape[0], image.shape[1])
+    shape = (2048, 2048)  # All input images were padded to this size.
     output_path = os.path.join(output_dir, f"missed_detections_v{model_version}.png")
     draw_missed_detections(missed_boxes_by_class, shape, output_path)
     missed_save_path = os.path.join(output_dir, f"missed_boxes_v{model_version}.pkl")
@@ -694,5 +720,13 @@ if ground_truth_flag:
 
     assert misclassified_dead_mites + missed_dead_mites <= total_gt_dead_mites, "Too many errors counted!"
 
+print(f"Long-format CSV: {csv_file}")
+print(f"Wide-format CSV: {wide_csv_file}")
+if processed_images == 0:
+    print("Warning: no supported input images found.")
+print(f"Processed {processed_images} image/model pairs; {failed_images} failed.")
+if failed_images:
+    print("Some images failed; see the Status and Error columns in the wide-format CSV.")
+    raise SystemExit(1)
 print("Inference complete.")
 print("Done.")

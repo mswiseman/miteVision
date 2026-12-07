@@ -4,7 +4,7 @@ This folder contains tools for running YOLO-based object detection inference on 
 
 The main files are:
 
-* [`inference_testing.py`](inference_testing.py): runs inference, saves annotated images, and writes a CSV summary.
+* [`inference_testing.py`](inference_testing.py): runs inference, saves annotated images, and writes both long- and wide-format CSV summaries.
 * [`jobs.sh`](jobs.sh): provides example commands for running one or more inference jobs.
 
 ![Example inference outputs](/assets/images/example_outputs.png)
@@ -25,7 +25,7 @@ The main files are:
 2. **Ground-truth evaluation**
    Use this when you have YOLO-format label files and want to calculate performance metrics such as precision, recall, average IoU, and missed detections.
 
-In both modes, the script searches recursively through the image folder, so nested folders are allowed.
+In both modes, the script searches recursively through the image folder, so nested folders are allowed. The wide-format CSV includes every attempted image, including images with zero detections. Input subdirectories are mirrored in the output directory to keep repeated filenames separate.
 
 ---
 
@@ -112,13 +112,13 @@ This command will:
 * Find all `.jpg`, `.jpeg`, and `.png` images in `--base_dir`
 * Run object detection on each image
 * Save annotated output images to `--output_dir`
-* Save a CSV summary named `example_test.csv`
+* Save the original long-format CSV `example_test.csv` and the per-image counts CSV `example_test_wide.csv`
 
 ---
 
 ## Running inference only
 
-Use this mode when you only want model predictions, boxed output images, and a CSV summary.
+Use this mode when you only want model predictions, boxed output images, and CSV summaries.
 
 ```bash
 time python inference_testing.py \
@@ -135,6 +135,35 @@ This mode does **not** require labels.
 The `output_v*.jpg` files are the annotated images with model-predicted bounding boxes.
 
 ---
+
+## Batch inference and per-image counts
+
+For the three-class v210 model, from the repository root:
+
+```bash
+python inference/inference_testing.py --model_versions 210 --model_path models/detection_v210_3_class.pt --base_dir input_images --output_dir results --confidence_threshold 0.5 --csv_file_name mite_counts.csv
+```
+
+This produces both:
+
+* `results/mite_counts.csv` — the original long-format table (one row per detected or ground-truth class per image). The existing columns are retained, with `Image_relative_path` appended.
+* `results/mite_counts_wide.csv` — one row per attempted image per model version, with one column for each class in the loaded checkpoint and a `Total_detections` column. No labels are required.
+
+Illustrative wide-format output (metadata columns omitted):
+
+| Image_relative_path | Adult_female | Immature | Viable_egg | Total_detections | Status | Error |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| rep1/leaf_001.jpg | 5 | 12 | 48 | 65 | ok | |
+| rep2/leaf_001.jpg | 0 | 0 | 15 | 15 | ok | |
+| rep2/leaf_002.jpg | 0 | 0 | 0 | 0 | ok | |
+| rep2/unreadable.jpg | | | | | error | OSError: ... |
+
+The full table also includes model version, basename, date, DPI, confidence threshold and the annotated output path. The class columns are derived from the actual model, so v209 and v211 include their additional classes without any configuration changes. A class absent from the model is **not** a class with a zero count.
+
+* Successful images with no detections have explicit numeric zeros.
+* Failed image processing (e.g., an unreadable file or prediction failure) is recorded with `Status=error`, blank count fields and an error message. Other images are still processed; the command exits with status 1 at the end if any image failed. Filter to `Status=ok` before analyzing counts. A failure to load the model or write the reports is a run-level error.
+* Relative paths use forward slashes. Padded and annotated images are saved in matching subdirectories under `--output_dir`. The output directory can be outside or inside the input directory; if nested, it is excluded from recursive input discovery. It must not be the input directory itself or one of its ancestors.
+* Both CSVs and matching generated images are overwritten when rerunning with the same names and output directory. Use separate output directories for different runs or models to retain previous results. Supply one actual model weights file per invocation (`--model_versions` is an output identifier, not a weight selector).
 
 ## Running ground-truth evaluation
 
@@ -164,7 +193,7 @@ This command will run inference and compare the predictions to YOLO-format label
 | `--model_versions`       |                                  No | Version number written into output filenames and CSV rows. Useful when comparing several models. |
 | `--output_dir`           |                                 Yes | Folder where CSVs, resized images, annotated images, and evaluation outputs are saved.           |
 | `--confidence_threshold` |                                  No | Minimum confidence score required to keep a detection. Default is `0.5`.                         |
-| `--csv_file_name`        |                                  No | Name of the results CSV. Default is `results.csv`.                                               |
+| `--csv_file_name`        |                                  No | Name of the long-format results CSV. Default is `results.csv`; the wide report is automatically named `results_wide.csv`.                                               |
 | `--model_path`           |                                 Yes | Path to the trained YOLO `.pt` model file.                                                       |
 | `--base_dir`             |                                 Yes | Folder containing images to process. The script searches recursively.                            |
 | `--ground_truth`         |                                  No | Enables comparison against YOLO-format labels.                                                   |
@@ -175,11 +204,12 @@ This command will run inference and compare the predictions to YOLO-format label
 
 ## Output files
 
-All outputs are saved inside the folder specified by `--output_dir`.
+Both CSVs are saved in the folder specified by `--output_dir`. Generated images preserve the relative input subdirectory structure.
 
 | File type                  | Description                                                                                                |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `*.csv`                    | Summary table of predictions and, if enabled, ground-truth evaluation metrics.                             |
+| `*.csv`                    | Original long-format summary of detections and, if enabled, ground-truth evaluation metrics.                |
+| `*_wide.csv`               | Zero-inclusive per-image class counts, total count, relative input path, status and error information.       |
 | `padded_*.jpg`             | Resized and padded image used internally for inference.                                                    |
 | `output_v*_full.jpg`       | Annotated image showing model predictions. If `--ground_truth` is used, ground-truth boxes are also shown. |
 | `missed_detections_v*.png` | Visualization of missed ground-truth boxes. Only created with `--heatmap_performance`.                     |
@@ -384,3 +414,12 @@ For a new model, a good workflow is:
 5. Compare the CSV metrics and missed-detection maps across model versions.
 
 This makes it easier to catch path issues, class mismatches, or poor confidence-threshold settings before running a large batch.
+
+## Reporting regression tests
+
+From the repository root, run the standard-library tests (no model download or ML packages required):
+
+```bash
+python -m unittest discover -s inference -p 'test_counts_report.py'
+```
+
