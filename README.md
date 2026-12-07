@@ -5,6 +5,32 @@ Here, we present a high-throughput, semi-automated image analysis pipeline integ
 
 ![graphical abstract](assets/images/Figure4.jpg)
 
+## One Conda environment for both models
+
+With Conda installed, run these commands from the repository root. The environment supports CPU inference. The first install requires internet access.
+
+```bash
+conda create -n mitevision -c conda-forge python=3.11 pip -y
+conda activate mitevision
+python -m pip install -r requirements.txt
+python -m pip check
+python inference/inference_testing.py --help
+python leaf_damage/evaluate.py --help
+python leaf_damage/saliency.py --help
+python leaf_damage/full_disk_saliency.py --help
+```
+
+Each help command should print its options. For later sessions, run `conda activate mitevision` from the repository root. The root requirements include the leaf damage dependencies.
+
+Download the [YOLO weights](models/README.md) and the [VGG16 checkpoint and evaluation data](leaf_damage/README.md#model-performance) separately. Replace the paths below with your local files. For detection, match the version number to your weights.
+
+```bash
+python inference/inference_testing.py --model_path models/v210.pt --model_versions 210 --base_dir data/images --output_dir results/detection
+python leaf_damage/evaluate.py --checkpoint leaf_damage/weights/VGG_model_ep048.tar --dataset leaf_damage/data/val.hdf5 --output results/evaluation
+```
+
+Detection writes per-image counts to `results/detection/results_wide.csv`. For a whole leaf image, see the [leaf damage guide](leaf_damage/README.md).
+
 ## Overview
 
 Training and evaluation logs for models v209, v210, and v211 can be found [here](v209_v210_v211_train_eval.ipynb). 
