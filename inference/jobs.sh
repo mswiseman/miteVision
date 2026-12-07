@@ -10,7 +10,7 @@ time python inference_testing.py \
   --confidence_threshold 0.5 \
   --csv_file_name example_test.csv \
   --model_path ../models/detection_v211_4_class.pt \
-  --base_dir ../test/5-11-2026_3dpi/1/
+  --base_dir ../test/images/
 
 # -----------------------------
 # Ground-truth evaluation

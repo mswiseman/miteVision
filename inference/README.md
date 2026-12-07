@@ -31,36 +31,7 @@ In both modes, the script searches recursively through the image folder, so nest
 
 ## Requirements
 
-Recommended Python versions:
-
-```text
-Python 3.9–3.11
-```
-
-A GPU with CUDA is recommended for faster inference, but CPU inference should also work for smaller datasets.
-
-Required Python packages:
-
-```text
-# PyTorch framework
-torch>=2.1,<3
-torchvision>=0.16
-
-# YOLOv11 / Ultralytics
-ultralytics>=8.3.4
-
-# Image and vision utilities
-supervision>=0.20.0
-pillow>=9.1.0
-opencv-python>=4.8.0
-numpy>=1.24
-
-# Plotting and statistics
-matplotlib>=3.7
-scipy>=1.10
-```
-
----
+Follow the [shared Python 3.11 setup](../README.md#one-conda-environment-for-both-models). Supply exactly one version per checkpoint.
 
 ## YOLO label format
 
@@ -190,7 +161,7 @@ This command will run inference and compare the predictions to YOLO-format label
 
 | Argument                 |                           Required? | Description                                                                                      |
 | ------------------------ | ----------------------------------: | ------------------------------------------------------------------------------------------------ |
-| `--model_versions`       |                                  No | Version number written into output filenames and CSV rows. Useful when comparing several models. |
+| `--model_versions`       |                                  Yes | Version number written into output filenames and CSV rows. Useful when comparing several models. |
 | `--output_dir`           |                                 Yes | Folder where CSVs, resized images, annotated images, and evaluation outputs are saved.           |
 | `--confidence_threshold` |                                  No | Minimum confidence score required to keep a detection. Default is `0.5`.                         |
 | `--csv_file_name`        |                                  No | Name of the long-format results CSV. Default is `results.csv`; the wide report is automatically named `results_wide.csv`.                                               |
@@ -282,9 +253,9 @@ MAX_JOBS=3
 
 # Commands to run
 commands=(
-"time python inference_testing.py --model_versions 209 --output_dir /output/ --confidence_threshold 0.5 --csv_file_name example.csv --base_dir /test/model_209/images/ --model_path /models/detection_v209_5_class.pt --ground_truth --gt_label_dir /test/model_209/labels/"
-"time python inference_testing.py --model_versions 210 --output_dir /output/ --confidence_threshold 0.5 --csv_file_name example.csv --base_dir /test/model_210/images/ --model_path /models/detection_v210_3_class.pt --ground_truth --gt_label_dir /test/model_210/labels/"
-"time python inference_testing.py --model_versions 211 --output_dir /output/ --confidence_threshold 0.5 --csv_file_name example.csv --base_dir /test/model_211/images/ --model_path /models/detection_v211_4_class.pt --ground_truth --gt_label_dir /test/model_211/labels/"
+"time python inference_testing.py --model_versions 209 --output_dir /output/v209/ --confidence_threshold 0.5 --csv_file_name example.csv --base_dir /test/model_209/images/ --model_path /models/detection_v209_5_class.pt --ground_truth --gt_label_dir /test/model_209/labels/"
+"time python inference_testing.py --model_versions 210 --output_dir /output/v210/ --confidence_threshold 0.5 --csv_file_name example.csv --base_dir /test/model_210/images/ --model_path /models/detection_v210_3_class.pt --ground_truth --gt_label_dir /test/model_210/labels/"
+"time python inference_testing.py --model_versions 211 --output_dir /output/v211/ --confidence_threshold 0.5 --csv_file_name example.csv --base_dir /test/model_211/images/ --model_path /models/detection_v211_4_class.pt --ground_truth --gt_label_dir /test/model_211/labels/"
 )
 
 # Wait until a job slot is available

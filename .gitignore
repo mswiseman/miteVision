@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+.ipynb_checkpoints/
+results/
+runs/
+*.pt
+*.pth
+*.tar
+*.hdf5
+*.npz
+leaf_damage/weights/

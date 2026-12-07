@@ -27,41 +27,6 @@ def compute_iou(boxA, boxB):
     unionArea = boxAArea + boxBArea - interArea
     return interArea / unionArea if unionArea > 0 else 0
 
-# ——— Modified helper to load YOLO‐format GT boxes, including class_id ———
-#def load_gt_boxes(image_path, base_dir, gt_label_dir, image_shape):
-#    rel_path = os.path.relpath(image_path, base_dir)
-#    rel_folder, image_filename = os.path.split(rel_path)
-#    name_wo_ext = os.path.splitext(image_filename)[0]
-#    label_filename = name_wo_ext + ".txt"
-#    gt_txt_path = os.path.join(gt_label_dir, rel_folder, label_filename)
-
-#    gt_boxes = []
-#    img_h, img_w = image_shape[0], image_shape[1]
-#
-#    if not os.path.isfile(gt_txt_path):
-#        return gt_boxes
-#
-#    with open(gt_txt_path, 'r') as f:
-#        for line in f:
-#            line = line.strip()
-#            if not line:
-#                continue
-#            parts = line.split()
-#            class_id = int(parts[0])
-#            x_cn, y_cn, w_n, h_n = map(float, parts[1:])
-#            x_center = x_cn * img_w
-#            y_center = y_cn * img_h
-#            w_box = w_n * img_w
-#            h_box = h_n * img_h
-#            x1 = x_center - w_box / 2.0
-#            y1 = y_center - h_box / 2.0
-#            x2 = x_center + w_box / 2.0
-#            y2 = y_center + h_box / 2.0
-#            gt_boxes.append({
-#                "class_id": class_id,
-#                "box": [x1, y1, x2, y2]
-#            })
-#    return gt_boxes
 
 def load_gt_boxes(image_path, base_dir, gt_label_dir, padded_image_shape, max_size=2048):
     """
@@ -153,9 +118,9 @@ parser.add_argument(
 parser.add_argument(
     "--model_versions",
     type=int,
-    nargs="+",
-    default=[211],
-    help="One or more model version numbers (e.g. 211)."
+    nargs=1,
+    required=True,
+    help="One version for this checkpoint (e.g. 211)."
 )
 parser.add_argument(
     "--ground_truth",
@@ -353,6 +318,10 @@ def draw_missed_detections(missed_boxes_by_class, image_shape, output_path):
 # rather than assuming a specific three-, four-, or five-class configuration.
 model = get_local_model(model_path)
 class_names = model_class_names(model.names)
+version = args.model_versions[0]
+expected_classes = {209: 5, 210: 3, 211: 4}.get(version)
+if expected_classes and len(class_names) != expected_classes:
+    parser.error(f"v{version} expects {expected_classes} classes, checkpoint has {len(class_names)}")
 failed_images = 0
 processed_images = 0
 with open(csv_file, 'w', newline='', encoding='utf-8') as csvfile, \

@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "Please cite miteVision and the model or dataset used in your analysis."
+title: "miteVision: Two-spotted spider mite detection and leaf damage classification"
+type: software
+authors:
+  - family-names: Wiseman
+    given-names: Michele
+repository-code: "https://github.com/mswiseman/miteVision"
