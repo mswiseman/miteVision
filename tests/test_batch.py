@@ -4,8 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+
 import download_models as dm
-from mitevision import summarize
+from mitevision import summarize, summarize_leaf_area
 
 
 class BatchTests(unittest.TestCase):
@@ -17,6 +19,36 @@ class BatchTests(unittest.TestCase):
     def test_empty_mask_is_not_zero_damage(self):
         with self.assertRaises(ValueError):
             summarize([], .5)
+
+    def test_leaf_area_excludes_background_and_includes_threshold(self):
+        mask = np.array([[True, True, False]])
+        scores = np.array([[.5, .25, .99]])
+        result = summarize_leaf_area(mask, mask, scores, .5)
+        self.assertEqual(result['Leaf_area_px'], 2)
+        self.assertEqual(result['Flagged_leaf_area_px'], 1)
+        self.assertEqual(result['Scored_leaf_area_pct'], 100)
+        self.assertEqual(result['Estimated_leaf_damage_pct'], 50)
+
+    def test_partial_coverage_leaves_full_leaf_estimate_blank(self):
+        mask = np.array([[True, True, False]])
+        scored = np.array([[True, False, False]])
+        result = summarize_leaf_area(mask, scored, np.ones((1, 3)), .5)
+        self.assertEqual(result['Scored_leaf_area_pct'], 50)
+        self.assertEqual(result['Flagged_scored_leaf_area_pct'], 100)
+        self.assertIsNone(result['Estimated_leaf_damage_pct'])
+
+    def test_automatic_mask_finds_textured_foreground(self):
+        from leaf_damage.leaf_mask import focus_leaf_mask
+
+        image = np.full((640, 640, 3), 100, dtype=np.uint8)
+        with self.assertRaisesRegex(ValueError, 'no foreground leaf'):
+            focus_leaf_mask(image)
+        image[80:560, 80:560] = np.random.default_rng(0).integers(
+            0, 255, size=(480, 480, 3), dtype=np.uint8)
+        mask = focus_leaf_mask(image)
+        self.assertEqual(mask.shape, image.shape[:2])
+        self.assertTrue(mask[320, 320])
+        self.assertFalse(mask[0, 0])
 
     def test_download_integrity(self):
         with tempfile.TemporaryDirectory() as folder:
